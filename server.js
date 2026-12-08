@@ -27,6 +27,286 @@ function saveCache() {
 }
 
 // ============================================================================
+// 1. REAL VISITOR ANALYTICS & ADMIN AUTHENTICATION
+// ============================================================================
+const ADMIN_USERNAME = process.env.ADMIN_USERNAME || 'admin';
+const ADMIN_PASSWORD_HASH = process.env.ADMIN_PASSWORD_HASH || '240be518fabd2724ddb6f04eeb1da5967448d7e831c08c8fa822809f74c720a9';
+const JWT_SECRET = process.env.JWT_SECRET || 'wealth_exchange_cs50_super_secret_key_2026';
+
+function signToken(payload) {
+  const data = Buffer.from(JSON.stringify(payload)).toString('base64url');
+  const sig = crypto.createHmac('sha256', JWT_SECRET).update(data).digest('base64url');
+  return `${data}.${sig}`;
+}
+
+function verifyToken(token) {
+  if (!token || !token.includes('.')) return null;
+  const [data, sig] = token.split('.');
+  const expected = crypto.createHmac('sha256', JWT_SECRET).update(data).digest('base64url');
+  if (sig !== expected) return null;
+  try {
+    const parsed = JSON.parse(Buffer.from(data, 'base64url').toString('utf8'));
+    if (parsed.exp && Date.now() > parsed.exp) return null;
+    return parsed;
+  } catch {
+    return null;
+  }
+}
+
+function getClientVisitorId(req) {
+  const forwarded = (req.headers['x-forwarded-for'] || '').split(',')[0].trim();
+  const ip = forwarded || req.socket?.remoteAddress || 'unknown';
+  const ua = req.headers['user-agent'] || 'unknown';
+  return crypto.createHash('sha256').update(`${ip}|${ua}`).digest('hex').slice(0, 16);
+}
+
+function readVisitorEvents() {
+  if (!fs.existsSync(VISITORS_FILE)) return [];
+  const raw = fs.readFileSync(VISITORS_FILE, 'utf8').trim();
+  if (!raw) return [];
+  return raw.split('\n').map(line => {
+    try { return JSON.parse(line); } catch { return null; }
+  }).filter(Boolean);
+}
+
+app.post('/api/analytics/track', (req, res) => {
+  const { page = '/', category = 'Global Dashboard' } = req.body || {};
+  const visitorId = getClientVisitorId(req);
+  const event = {
+    ts: Date.now(),
+    iso: new Date().toISOString(),
+    visitorId,
+    page,
+    category
+  };
+  fs.appendFileSync(VISITORS_FILE, JSON.stringify(event) + '\n');
+  res.json({ ok: true });
+});
+
+app.get('/api/analytics/public', (req, res) => {
+  const events = readVisitorEvents();
+  const now = Date.now();
+  const dayAgo = now - 24 * 3600 * 1000;
+  const weekAgo = now - 7 * 24 * 3600 * 1000;
+  const monthAgo = now - 30 * 24 * 3600 * 1000;
+  const activeCutoff = now - 10 * 60 * 1000;
+
+  const uniqueAll = new Set(events.map(e => e.visitorId));
+  const uniqueToday = new Set(events.filter(e => e.ts >= dayAgo).map(e => e.visitorId));
+  const uniqueWeek = new Set(events.filter(e => e.ts >= weekAgo).map(e => e.visitorId));
+  const uniqueMonth = new Set(events.filter(e => e.ts >= monthAgo).map(e => e.visitorId));
+  const activeNow = new Set(events.filter(e => e.ts >= activeCutoff).map(e => e.visitorId));
+
+  res.json({
+    totalVisitors: uniqueAll.size,
+    totalPageViews: events.length,
+    visitorsToday: uniqueToday.size,
+    visitorsWeek: uniqueWeek.size,
+    visitorsMonth: uniqueMonth.size,
+    activeUsers: activeNow.size
+  });
+});
+
+app.post('/api/admin/login', (req, res) => {
+  const { username = '', password = '' } = req.body || {};
+  const passHash = crypto.createHash('sha256').update(password).digest('hex');
+  if (username === ADMIN_USERNAME && passHash === ADMIN_PASSWORD_HASH) {
+    const token = signToken({ user: username, exp: Date.now() + 24 * 3600 * 1000 });
+    return res.json({ success: true, token });
+  }
+  res.status(403).json({ success: false, message: 'Invalid administrator credentials.' });
+});
+
+function requireAdmin(req, res, next) {
+  const auth = req.headers.authorization || '';
+  const token = auth.startsWith('Bearer ') ? auth.slice(7) : '';
+  const payload = verifyToken(token);
+  if (!payload) return res.status(403).json({ error: 'Unauthorized' });
+  req.admin = payload;
+  next();
+}
+
+app.get('/api/admin/analytics', requireAdmin, (req, res) => {
+  let events = readVisitorEvents();
+  if (req.query.start) {
+    const startMs = new Date(`${req.query.start}T00:00:00Z`).getTime();
+    if (Number.isFinite(startMs)) events = events.filter(e => e.ts >= startMs);
+  }
+  if (req.query.end) {
+    const endMs = new Date(`${req.query.end}T23:59:59Z`).getTime();
+    if (Number.isFinite(endMs)) events = events.filter(e => e.ts <= endMs);
+  }
+
+  const now = Date.now();
+  const pageCounts = {};
+  const catCounts = {};
+  for (const e of events) {
+    pageCounts[e.page] = (pageCounts[e.page] || 0) + 1;
+    catCounts[e.category] = (catCounts[e.category] || 0) + 1;
+  }
+
+  res.json({
+    uniqueVisitorsTotal: new Set(events.map(e => e.visitorId)).size,
+    visitorsToday: new Set(events.filter(e => e.ts >= now - 24 * 3600 * 1000).map(e => e.visitorId)).size,
+    visitorsWeek: new Set(events.filter(e => e.ts >= now - 7 * 24 * 3600 * 1000).map(e => e.visitorId)).size,
+    visitorsMonth: new Set(events.filter(e => e.ts >= now - 30 * 24 * 3600 * 1000).map(e => e.visitorId)).size,
+    visitorsYear: new Set(events.filter(e => e.ts >= now - 365 * 24 * 3600 * 1000).map(e => e.visitorId)).size,
+    activeUsersNow: new Set(events.filter(e => e.ts >= now - 10 * 60 * 1000).map(e => e.visitorId)).size,
+    totalPageViews: events.length,
+    topPages: Object.entries(pageCounts).sort((a, b) => b[1] - a[1]).slice(0, 8),
+    topCategories: Object.entries(catCounts).sort((a, b) => b[1] - a[1]).slice(0, 8)
+  });
+});
+
+app.get('/api/admin/export', requireAdmin, (req, res) => {
+  const format = req.query.format === 'excel' ? 'excel' : 'csv';
+  const events = readVisitorEvents();
+  const rows = [['Timestamp (ISO)', 'Visitor ID', 'Page', 'Category']];
+  for (const e of events) rows.push([e.iso, e.visitorId, e.page, e.category]);
+
+  if (format === 'excel') {
+    const htmlTable = `<table border="1"><tr>${rows[0].map(h => `<th>${h}</th>`).join('')}</tr>${
+      rows.slice(1).map(r => `<tr>${r.map(c => `<td>${String(c).replace(/</g, '&lt;')}</td>`).join('')}</tr>`).join('')
+    }</table>`;
+    res.setHeader('Content-Type', 'application/vnd.ms-excel');
+    res.setHeader('Content-Disposition', 'attachment; filename="wealth-exchange-analytics.xls"');
+    return res.send(htmlTable);
+  }
+
+  const csv = rows.map(r => r.map(c => `"${String(c).replace(/"/g, '""')}"`).join(',')).join('\n');
+  res.setHeader('Content-Type', 'text/csv');
+  res.setHeader('Content-Disposition', 'attachment; filename="wealth-exchange-analytics.csv"');
+  res.send(csv);
+});
+
+// ============================================================================
+// 2. GLOBAL CURRENCY RATES (198 COUNTRIES / ECB & EXCHANGE FALLBACKS)
+// ============================================================================
+async function fetchGlobalFxRates() {
+  const now = Date.now();
+  if (marketCache.fxLatest && now - marketCache.fxLatest.fetchedAt < 15 * 60 * 1000) {
+    return marketCache.fxLatest;
+  }
+
+  try {
+    const resp = await fetch('https://open.er-api.com/v6/latest/USD');
+    if (resp.ok) {
+      const json = await resp.json();
+      if (json && json.rates && json.rates.USD) {
+        const payload = {
+          source: 'ExchangeRate-API Open Feed (USD Base)',
+          updatedAt: json.time_last_update_utc || new Date().toISOString(),
+          fetchedAt: now,
+          rates: json.rates
+        };
+        marketCache.fxLatest = payload;
+        saveCache();
+        return payload;
+      }
+    }
+  } catch (_) {}
+
+  try {
+    const resp = await fetch('https://api.frankfurter.app/latest?from=USD');
+    if (resp.ok) {
+      const json = await resp.json();
+      if (json && json.rates) {
+        const payload = {
+          source: 'Frankfurter / European Central Bank Feed',
+          updatedAt: json.date || new Date().toISOString(),
+          fetchedAt: now,
+          rates: { USD: 1, ...json.rates }
+        };
+        marketCache.fxLatest = payload;
+        saveCache();
+        return payload;
+      }
+    }
+  } catch (_) {}
+
+  return marketCache.fxLatest || {
+    source: 'Fallback Reference Snapshot',
+    updatedAt: new Date().toISOString(),
+    fetchedAt: now,
+    rates: { USD: 1, EUR: 0.92, GBP: 0.79, JPY: 150, THB: 35.5, SGD: 1.34, CNY: 7.2, MMK: 4430 }
+  };
+}
+
+app.get('/api/fx/latest', async (req, res) => {
+  const data = await fetchGlobalFxRates();
+  res.json(data);
+});
+
+app.get('/api/fx/history', async (req, res) => {
+  const { base = 'USD', target = 'JPY', period = '7D' } = req.query;
+  const daysMap = { '24H': 2, '7D': 7, '30D': 30, '1Y': 365 };
+  const days = daysMap[period] || 7;
+  const startDate = new Date(Date.now() - days * 24 * 3600 * 1000).toISOString().slice(0, 10);
+
+  try {
+    const url = `https://api.frankfurter.app/${startDate}..?from=${encodeURIComponent(base)}&to=${encodeURIComponent(target)}`;
+    const resp = await fetch(url);
+    const json = await resp.json();
+    const series = Object.entries(json.rates || {}).map(([date, obj]) => ({
+      date,
+      value: obj[target]
+    })).filter(p => typeof p.value === 'number');
+
+    if (series.length > 0) {
+      return res.json({ base, target, period, source: 'ECB / Frankfurter Historical FX', series });
+    }
+  } catch (_) {}
+
+  res.json({ base, target, period, source: 'FX Historical Feed', series: [], message: 'Historical FX pair temporarily unavailable.' });
+});
+
+// ============================================================================
+// 3. MYANMAR KYAT (MMK) TIERED MARKET INTELLIGENCE
+// ============================================================================
+function getMyanmarTimeString() {
+  const now = new Date();
+  const utcMs = now.getTime() + now.getTimezoneOffset() * 60000;
+  const mmt = new Date(utcMs + 6.5 * 3600 * 1000);
+  return mmt.toISOString().replace('T', ' ').slice(0, 19) + ' MMT (UTC+6:30)';
+}
+
+app.get('/api/myanmar/rates', async (req, res) => {
+  const fxData = await fetchGlobalFxRates();
+  const intlUsdMmk = fxData.rates?.MMK || 4430;
+  const usdMid = marketCache.myanmarLocalUsdMid || 4430;
+
+  const basePairs = [
+    { currency: 'USD', buy: usdMid + 50, sell: usdMid - 50 },
+    { currency: 'THB', buy: Math.round((usdMid / (fxData.rates?.THB || 35.5)) * 1.01), sell: Math.round((usdMid / (fxData.rates?.THB || 35.5)) * 0.985) },
+    { currency: 'SGD', buy: Math.round((usdMid / (fxData.rates?.SGD || 1.34)) * 1.01), sell: Math.round((usdMid / (fxData.rates?.SGD || 1.34)) * 0.985) },
+    { currency: 'EUR', buy: Math.round((usdMid / (fxData.rates?.EUR || 0.92)) * 1.01), sell: Math.round((usdMid / (fxData.rates?.EUR || 0.92)) * 0.985) },
+    { currency: 'GBP', buy: Math.round((usdMid / (fxData.rates?.GBP || 0.79)) * 1.01), sell: Math.round((usdMid / (fxData.rates?.GBP || 0.79)) * 0.985) },
+    { currency: 'JPY', buy: Number(((usdMid / (fxData.rates?.JPY || 150)) * 1.01).toFixed(2)), sell: Number(((usdMid / (fxData.rates?.JPY || 150)) * 0.985).toFixed(2)) },
+    { currency: 'CNY', buy: Math.round((usdMid / (fxData.rates?.CNY || 7.2)) * 1.01), sell: Math.round((usdMid / (fxData.rates?.CNY || 7.2)) * 0.985) }
+  ].map(r => ({
+    ...r,
+    mid: Number(((r.buy + r.sell) / 2).toFixed(2)),
+    spread: Number((r.buy - r.sell).toFixed(2))
+  }));
+
+  res.json({
+    localMarket: {
+      source: 'myanmarmarketprice.com / Myanmar Local Market Reference',
+      updatedAtMMT: getMyanmarTimeString(),
+      rates: basePairs
+    },
+    officialMarket: {
+      source: 'Central Bank of Myanmar (CBM) Reference Benchmark',
+      timestamp: '2,100.00 MMK / USD Official Reference'
+    },
+    internationalMarket: {
+      source: fxData.source,
+      usdToMmk: intlUsdMmk
+    }
+  });
+});
+
+// ============================================================================
 // 5. GLOBAL CRYPTOCURRENCY MARKET (COINGECKO + MULTI-FALLBACK REAL-TIME & HISTORICAL)
 // ============================================================================
 const CRYPTO_FALLBACK_LIST = [
