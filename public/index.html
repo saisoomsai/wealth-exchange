@@ -1,0 +1,416 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>WEALTH EXCHANGE | One World. Every Market. Every Opportunity.</title>
+  <link rel="stylesheet" href="styles.css" />
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.3/dist/chart.umd.min.js"></script>
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <div class="brand-logo">WX</div>
+      <div>
+        <h1>WEALTH EXCHANGE</h1>
+        <p class="tagline">One World. Every Market. Every Opportunity.</p>
+      </div>
+    </div>
+
+    <div class="live-telemetry">
+      <div class="telemetry-pill">
+        <span class="pulse-dot"></span>
+        <span>MMT: <strong id="mmtClock">--:--:--</strong></span>
+      </div>
+      <div class="telemetry-pill">
+        <span>Active Users: <strong id="headerActiveUsers">1</strong></span>
+      </div>
+      <div class="telemetry-pill">
+        <span>Total Visitors: <strong id="headerTotalVisitors">1</strong></span>
+      </div>
+      <button class="btn-admin" onclick="openAdminModal()">Admin Terminal</button>
+    </div>
+  </header>
+
+  <nav class="main-nav" id="mainNav">
+    <button class="nav-btn active" data-tab="dashboard">Global Dashboard</button>
+    <button class="nav-btn priority-tab" data-tab="myanmar">🇲🇲 Myanmar Market (MMK)</button>
+    <button class="nav-btn" data-tab="currencies">198-Country Currencies</button>
+    <button class="nav-btn" data-tab="crypto">Cryptocurrencies</button>
+    <button class="nav-btn" data-tab="stocks">Global Stocks & Indices</button>
+    <button class="nav-btn" data-tab="calendar">Economic Calendar</button>
+    <button class="nav-btn" data-tab="news">Financial News</button>
+    <button class="nav-btn" data-tab="watchlist">★ Watchlist (<span id="watchlistCount">0</span>)</button>
+  </nav>
+
+  <main class="container">
+    <section id="tab-dashboard" class="tab-panel active">
+      <div class="kpi-grid">
+        <div class="kpi-card">
+          <span class="kpi-label">Myanmar Local USD/MMK (Buy / Sell)</span>
+          <strong class="kpi-value text-gold" id="kpiMmkRate">Loading...</strong>
+          <small id="kpiMmkTime">Ref: myanmarmarketprice.com</small>
+        </div>
+        <div class="kpi-card">
+          <span class="kpi-label">Global Crypto Market Cap</span>
+          <strong class="kpi-value" id="kpiCryptoCap">Loading...</strong>
+          <small id="kpiBtcDom">BTC Dominance: --%</small>
+        </div>
+        <div class="kpi-card">
+          <span class="kpi-label">S&P 500 Index</span>
+          <strong class="kpi-value" id="kpiSp500">Loading...</strong>
+          <small id="kpiSp500Sub">US Equities Benchmark</small>
+        </div>
+        <div class="kpi-card">
+          <span class="kpi-label">Verified Visitor Traffic</span>
+          <strong class="kpi-value text-orange" id="kpiVisitorsSummary">--</strong>
+          <small id="kpiVisitorsBreakdown">Today: -- | Month: --</small>
+        </div>
+      </div>
+
+      <div class="card chart-panel">
+        <div class="card-header">
+          <div>
+            <h2 id="chartTitle">Historical Performance Analyzer: Bitcoin (BTC/USD)</h2>
+            <p class="muted" id="chartMeta">Source: CoinGecko Real-Time Feed</p>
+          </div>
+          <div class="chart-controls">
+            <select id="chartAssetSelector" class="input-dark" onchange="loadSelectedChart()">
+              <optgroup label="Cryptocurrencies">
+                <option value="crypto:bitcoin">Bitcoin (BTC)</option>
+                <option value="crypto:ethereum">Ethereum (ETH)</option>
+                <option value="crypto:solana">Solana (SOL)</option>
+              </optgroup>
+              <optgroup label="Global Currencies (ECB)">
+                <option value="fx:USD:JPY">USD / JPY</option>
+                <option value="fx:EUR:USD">EUR / USD</option>
+                <option value="fx:USD:THB">USD / THB</option>
+                <option value="fx:USD:SGD">USD / SGD</option>
+                <option value="fx:USD:CNY">USD / CNY</option>
+              </optgroup>
+              <optgroup label="Global Stocks & Indices">
+                <option value="stock:^GSPC">S&P 500 (^GSPC)</option>
+                <option value="stock:^N225">Nikkei 225 (^N225)</option>
+                <option value="stock:AAPL">Apple Inc. (AAPL)</option>
+                <option value="stock:NVDA">NVIDIA Corp. (NVDA)</option>
+                <option value="stock:7203.T">Toyota Motor (7203.T)</option>
+              </optgroup>
+            </select>
+            <div class="period-group" id="periodButtons">
+              <button class="period-btn" data-period="24H">24H</button>
+              <button class="period-btn active" data-period="7D">7D</button>
+              <button class="period-btn" data-period="30D">30D</button>
+              <button class="period-btn" data-period="1Y">1Y</button>
+            </div>
+          </div>
+        </div>
+        <div class="canvas-wrapper">
+          <canvas id="mainMarketChart"></canvas>
+        </div>
+      </div>
+
+      <div class="two-col">
+        <div class="card">
+          <div class="card-header">
+            <h3>Top Market Gainers (24H)</h3>
+            <span class="badge-live">LIVE DATA</span>
+          </div>
+          <div id="dashboardGainers" class="mini-list">Loading real market movers...</div>
+        </div>
+        <div class="card">
+          <div class="card-header">
+            <h3>Top Market Losers (24H)</h3>
+            <span class="badge-live">LIVE DATA</span>
+          </div>
+          <div id="dashboardLosers" class="mini-list">Loading real market movers...</div>
+        </div>
+      </div>
+    </section>
+
+    <section id="tab-myanmar" class="tab-panel">
+      <div class="card priority-banner">
+        <div class="card-header">
+          <div>
+            <h2>🇲🇲 Myanmar Kyat (MMK) Live Intelligence Terminal</h2>
+            <p class="muted">Preferred Local Market Reference: <a href="https://myanmarmarketprice.com/" target="_blank" rel="noopener">myanmarmarketprice.com</a> • Strict Rate Tier Separation</p>
+          </div>
+          <div class="search-box">
+            <input type="text" id="mmkSearchInput" class="input-dark" placeholder="Search MMK pair (USD, THB, SGD, JPY, EUR, CNY)..." oninput="renderMyanmarRates()" />
+          </div>
+        </div>
+
+        <div class="rate-tier-grid">
+          <div class="tier-card tier-local">
+            <div class="tier-badge">1. MYANMAR LOCAL MARKET RATES (STREET / COUNTER)</div>
+            <p class="muted" id="mmkLocalTimestamp">Updated: Loading MMT...</p>
+            <div class="table-wrap">
+              <table>
+                <thead>
+                  <tr>
+                    <th>Currency</th>
+                    <th>Local Buy (MMK)</th>
+                    <th>Local Sell (MMK)</th>
+                    <th>Mid Rate</th>
+                    <th>Spread</th>
+                    <th>Watch</th>
+                  </tr>
+                </thead>
+                <tbody id="mmkLocalTableBody">
+                  <tr><td colspan="6">Fetching verified Myanmar market rates...</td></tr>
+                </tbody>
+              </table>
+            </div>
+          </div>
+
+          <div class="tier-side">
+            <div class="tier-card tier-official">
+              <div class="tier-badge">2. OFFICIAL REFERENCE RATE (CENTRAL BANK OF MYANMAR)</div>
+              <h3 id="cbmUsdRate">2,100.00 MMK / USD</h3>
+              <p class="muted" id="cbmTimestamp">Official Central Bank Reference Benchmark</p>
+              <small>Never combined with local market rates to prevent price distortion.</small>
+            </div>
+
+            <div class="tier-card tier-intl">
+              <div class="tier-badge">3. INTERNATIONAL FINANCIAL MARKET RATE</div>
+              <h3 id="intlMmkRate">Loading...</h3>
+              <p class="muted" id="intlMmkSource">Global Interbank FX Feed</p>
+            </div>
+
+            <div class="tier-card">
+              <h3>MMK Local Market Converter</h3>
+              <div class="converter-row">
+                <input type="number" id="mmkConvAmount" class="input-dark" value="100" oninput="convertMmkLocal()" />
+                <select id="mmkConvCurrency" class="input-dark" onchange="convertMmkLocal()"></select>
+              </div>
+              <p class="conv-result" id="mmkConvOutput">-- MMK</p>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section id="tab-currencies" class="tab-panel">
+      <div class="card">
+        <div class="card-header">
+          <div>
+            <h2>Global Currency Exchange Markets (198 Countries & Territories)</h2>
+            <p class="muted" id="fxFeedMeta">Source: Global FX Reference Feed</p>
+          </div>
+          <div class="search-box">
+            <input type="text" id="fxSearchInput" class="input-dark" placeholder="Search 198 countries, currency names, or codes (e.g., Japan, JPY, Kyat)..." oninput="renderFxTable()" />
+          </div>
+        </div>
+
+        <div class="converter-bar">
+          <input type="number" id="fxAmount" class="input-dark" value="1000" oninput="runGlobalFxConverter()" />
+          <select id="fxFrom" class="input-dark" onchange="runGlobalFxConverter()"></select>
+          <span class="arrow-gold">➔</span>
+          <select id="fxTo" class="input-dark" onchange="runGlobalFxConverter()"></select>
+          <div class="conv-badge" id="fxConvResult">--</div>
+        </div>
+
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>Country (198 Coverage)</th>
+                <th>Currency</th>
+                <th>Code</th>
+                <th>Rate (vs 1 USD)</th>
+                <th>Inverse (1 Unit in USD)</th>
+                <th>Chart / Watch</th>
+              </tr>
+            </thead>
+            <tbody id="fxTableBody"></tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <section id="tab-crypto" class="tab-panel">
+      <div class="card">
+        <div class="card-header">
+          <div>
+            <h2>Global Cryptocurrency Market Intelligence</h2>
+            <p class="muted" id="cryptoFeedMeta">Source: CoinGecko Real-Time Market Data</p>
+          </div>
+          <div class="search-box">
+            <input type="text" id="cryptoSearchInput" class="input-dark" placeholder="Search Bitcoin, ETH, SOL, BNB, XRP..." oninput="renderCryptoTable()" />
+          </div>
+        </div>
+
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>Rank</th>
+                <th>Asset</th>
+                <th>Price (USD)</th>
+                <th>24H %</th>
+                <th>7D %</th>
+                <th>30D %</th>
+                <th>1Y %</th>
+                <th>Market Cap</th>
+                <th>24H Volume</th>
+                <th>Actions</th>
+              </tr>
+            </thead>
+            <tbody id="cryptoTableBody"></tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <section id="tab-stocks" class="tab-panel">
+      <div class="card">
+        <div class="card-header">
+          <div>
+            <h2>Major Global Stock Market Indices</h2>
+            <p class="muted">US, Japan, UK, Europe & Asia Benchmarks</p>
+          </div>
+        </div>
+        <div class="indices-grid" id="indicesGrid">Loading indices...</div>
+      </div>
+
+      <div class="card">
+        <div class="card-header">
+          <div>
+            <h2>International Equities Directory</h2>
+            <p class="muted">Respecting local exchange trading hours, time zones, and official closing prices</p>
+          </div>
+          <div class="search-box">
+            <input type="text" id="stockSearchInput" class="input-dark" placeholder="Search company, ticker (AAPL, 7203.T), or country..." oninput="renderStocksTable()" />
+          </div>
+        </div>
+
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>Ticker</th>
+                <th>Company</th>
+                <th>Country / Exchange</th>
+                <th>Price</th>
+                <th>Change</th>
+                <th>% Change</th>
+                <th>Session Status</th>
+                <th>Actions</th>
+              </tr>
+            </thead>
+            <tbody id="stocksTableBody"></tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <section id="tab-calendar" class="tab-panel">
+      <div class="card">
+        <div class="card-header">
+          <div>
+            <h2>Global Economic Calendar & Central Bank Decisions</h2>
+            <p class="muted">Fed, BoJ, ECB, CPI, GDP & Employment Releases</p>
+          </div>
+        </div>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>Date</th>
+                <th>Time</th>
+                <th>Country</th>
+                <th>Economic Event</th>
+                <th>Importance</th>
+                <th>Forecast</th>
+                <th>Previous</th>
+              </tr>
+            </thead>
+            <tbody id="calendarTableBody"></tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <section id="tab-news" class="tab-panel">
+      <div class="card">
+        <div class="card-header">
+          <div>
+            <h2>Global Financial News Center</h2>
+            <p class="muted">Verified headlines across Currencies, Crypto, Stocks & Central Banks</p>
+          </div>
+          <div class="search-box">
+            <input type="text" id="newsSearchInput" class="input-dark" placeholder="Search news headlines..." oninput="renderNews()" />
+          </div>
+        </div>
+        <div class="news-grid" id="newsGrid">Loading headlines...</div>
+      </div>
+    </section>
+
+    <section id="tab-watchlist" class="tab-panel">
+      <div class="card">
+        <div class="card-header">
+          <div>
+            <h2>★ Personal Financial Watchlist</h2>
+            <p class="muted">Saved currencies, Myanmar Kyat pairs, cryptocurrencies, and stocks</p>
+          </div>
+        </div>
+        <div id="watchlistGrid" class="watchlist-grid"></div>
+      </div>
+    </section>
+  </main>
+
+  <div id="adminModal" class="modal hidden">
+    <div class="modal-content">
+      <div class="card-header">
+        <h2>WEALTH EXCHANGE — Secure Administrator Portal</h2>
+        <button class="btn-close" onclick="closeAdminModal()">✕</button>
+      </div>
+
+      <div id="adminLoginView">
+        <p class="muted">Restricted to authorized Wealth Exchange administrators.</p>
+        <div class="login-form">
+          <input type="text" id="adminUser" class="input-dark" placeholder="Administrator Username (admin)" />
+          <input type="password" id="adminPass" class="input-dark" placeholder="Password (admin123)" />
+          <button class="btn-primary" onclick="submitAdminLogin()">Authenticate</button>
+          <p id="adminLoginError" class="text-red"></p>
+        </div>
+      </div>
+
+      <div id="adminDashboardView" class="hidden">
+        <div class="kpi-grid">
+          <div class="kpi-card"><span class="kpi-label">Total Unique Visitors</span><strong class="kpi-value text-gold" id="admTotalVisitors">0</strong></div>
+          <div class="kpi-card"><span class="kpi-label">Visitors Today</span><strong class="kpi-value" id="admToday">0</strong></div>
+          <div class="kpi-card"><span class="kpi-label">This Week</span><strong class="kpi-value" id="admWeek">0</strong></div>
+          <div class="kpi-card"><span class="kpi-label">This Month / Year</span><strong class="kpi-value" id="admMonthYear">0 / 0</strong></div>
+          <div class="kpi-card"><span class="kpi-label">Active Now</span><strong class="kpi-value text-green" id="admActive">0</strong></div>
+          <div class="kpi-card"><span class="kpi-label">Total Page Views</span><strong class="kpi-value" id="admViews">0</strong></div>
+        </div>
+
+        <div class="admin-toolbar">
+          <label>From: <input type="date" id="admStartDate" class="input-dark" /></label>
+          <label>To: <input type="date" id="admEndDate" class="input-dark" /></label>
+          <button class="btn-primary" onclick="loadAdminAnalytics()">Filter Report</button>
+          <button class="btn-outline" onclick="exportAdminReport('csv')">Export CSV</button>
+          <button class="btn-outline" onclick="exportAdminReport('excel')">Export Excel (.xls)</button>
+        </div>
+
+        <div class="two-col">
+          <div class="card">
+            <h4>Most Visited Pages</h4>
+            <ul id="admTopPages" class="stat-list"></ul>
+          </div>
+          <div class="card">
+            <h4>Most Popular Market Categories</h4>
+            <ul id="admTopCategories" class="stat-list"></ul>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <footer class="footer">
+    <p><strong>WEALTH EXCHANGE</strong> — “One World. Every Market. Every Opportunity.” | Real-time & Delayed Institutional Market Intelligence across 198 Countries.</p>
+  </footer>
+
+  <script src="app.js"></script>
+</body>
+</html>
