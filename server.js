@@ -372,6 +372,53 @@ async function fetchCryptoFallback() {
     console.warn('CryptoCompare fallback failed:', e.message);
   }
 
+  // Secondary crypto fallback via CoinCap public API
+  try {
+    const resp = await fetch('https://api.coincap.io/v2/assets?limit=25', {
+      headers: { 'User-Agent': 'Mozilla/5.0 WealthExchangeTerminal/1.0' }
+    });
+    if (resp.ok) {
+      const json = await resp.json();
+      const rows = json.data || [];
+      if (rows.length > 0) {
+        const coins = rows.map((r, idx) => {
+          const meta = CRYPTO_FALLBACK_LIST.find(c => c.symbol === String(r.symbol || '').toLowerCase());
+          return {
+            id: meta ? meta.id : r.id,
+            symbol: String(r.symbol || '').toLowerCase(),
+            name: r.name,
+            image: meta ? meta.image : 'https://assets.coingecko.com/coins/images/1/small/bitcoin.png',
+            market_cap_rank: Number(r.rank) || idx + 1,
+            current_price: parseFloat(r.priceUsd) || 0,
+            price_change_percentage_24h: parseFloat(r.changePercent24Hr) || 0,
+            price_change_percentage_7d_in_currency: null,
+            price_change_percentage_30d_in_currency: null,
+            price_change_percentage_1y_in_currency: null,
+            market_cap: parseFloat(r.marketCapUsd) || 0,
+            total_volume: parseFloat(r.volumeUsd24Hr) || 0
+          };
+        }).filter(c => c.current_price > 0);
+
+        if (coins.length > 0) {
+          const totalCap = coins.reduce((acc, c) => acc + (c.market_cap || 0), 0);
+          const btcCap = coins.find(c => c.symbol === 'btc')?.market_cap || 0;
+          const btcDom = totalCap > 0 && btcCap > 0 ? (btcCap / totalCap) * 100 : null;
+          return {
+            source: 'CoinCap Public Market API',
+            status: 'Live Fallback Feed',
+            global: {
+              total_market_cap: { usd: totalCap },
+              market_cap_percentage: btcDom != null ? { btc: btcDom } : {}
+            },
+            coins
+          };
+        }
+      }
+    }
+  } catch (e) {
+    console.warn('CoinCap fallback failed:', e.message);
+  }
+
   return null;
 }
 
@@ -482,6 +529,36 @@ app.get('/api/crypto/history/:id', async (req, res) => {
           return res.json(payload);
         }
       } catch (_) {}
+
+      // Secondary crypto chart fallback via CoinCap history
+      try {
+        const assetId = meta.id === 'binancecoin' ? 'bnb' : meta.id;
+        const interval = days === 1 ? 'h1' : 'd1';
+        const nowMs = Date.now();
+        const startMs = nowMs - days * 24 * 3600 * 1000;
+        const capResp = await fetch(`https://api.coincap.io/v2/assets/${encodeURIComponent(assetId)}/history?interval=${interval}&start=${startMs}&end=${nowMs}`);
+        if (capResp.ok) {
+          const capJson = await capResp.json();
+          const series = (capJson.data || [])
+            .map(pt => ({
+              date: new Date(pt.time).toISOString().slice(0, days === 1 ? 16 : 10),
+              value: parseFloat(pt.priceUsd)
+            }))
+            .filter(p => p.date && Number.isFinite(p.value) && p.value > 0);
+          if (series.length > 0) {
+            const payload = {
+              source: 'CoinCap Historical Series',
+              id,
+              period,
+              fetchedAt: Date.now(),
+              series
+            };
+            marketCache[cacheKey] = payload;
+            saveCache();
+            return res.json(payload);
+          }
+        }
+      } catch (_) {}
     }
 
     res.json({ id, period, series: [], message: 'Historical chart temporarily rate-limited by upstream API.' });
@@ -508,13 +585,13 @@ const GLOBAL_STOCKS_META = [
 ];
 
 const GLOBAL_INDICES_META = [
-  { symbol: '^GSPC', name: 'S&P 500', country: 'United States', exchange: 'US Composite', stooq: '^spx' },
-  { symbol: '^IXIC', name: 'NASDAQ Composite', country: 'United States', exchange: 'NASDAQ', stooq: '^ndq' },
-  { symbol: '^DJI', name: 'Dow Jones Industrial Average', country: 'United States', exchange: 'NYSE', stooq: '^dji' },
-  { symbol: '^N225', name: 'Nikkei 225', country: 'Japan', exchange: 'Tokyo Stock Exchange', stooq: '^nkx' },
-  { symbol: '^FTSE', name: 'FTSE 100', country: 'United Kingdom', exchange: 'London Stock Exchange', stooq: '^ukx' },
-  { symbol: '^GDAXI', name: 'DAX Performance Index', country: 'Germany', exchange: 'Frankfurt (XETRA)', stooq: '^dax' },
-  { symbol: '^HSI', name: 'Hang Seng Index', country: 'Hong Kong', exchange: 'HKEX', stooq: '^hsi' }
+  { symbol: '^GSPC', name: 'S&P 500', country: 'United States', exchange: 'US Composite', stooq: '^spx', proxyStooq: 'spy.us', scaleFactor: 10 },
+  { symbol: '^IXIC', name: 'NASDAQ Composite', country: 'United States', exchange: 'NASDAQ', stooq: '^ndq', proxyStooq: 'qqq.us', scaleFactor: null },
+  { symbol: '^DJI', name: 'Dow Jones Industrial Average', country: 'United States', exchange: 'NYSE', stooq: '^dji', proxyStooq: 'dia.us', scaleFactor: 100 },
+  { symbol: '^N225', name: 'Nikkei 225', country: 'Japan', exchange: 'Tokyo Stock Exchange', stooq: '^nkx', proxyStooq: null, scaleFactor: 1 },
+  { symbol: '^FTSE', name: 'FTSE 100', country: 'United Kingdom', exchange: 'London Stock Exchange', stooq: '^ukx', proxyStooq: null, scaleFactor: 1 },
+  { symbol: '^GDAXI', name: 'DAX Performance Index', country: 'Germany', exchange: 'Frankfurt (XETRA)', stooq: '^dax', proxyStooq: null, scaleFactor: 1 },
+  { symbol: '^HSI', name: 'Hang Seng Index', country: 'Hong Kong', exchange: 'HKEX', stooq: '^hsi', proxyStooq: null, scaleFactor: 1 }
 ];
 
 function getMarketSessionStatus(tz = 'America/New_York', openH = 9.5, closeH = 16) {
@@ -559,6 +636,19 @@ async function fetchStooqQuote(stooqCode) {
   }
 }
 
+// Proxy S&P 500 (^GSPC) from SPY (10x ETF) when ^spx is rate-limited on Stooq
+async function fetchSp500ProxyQuote() {
+  const spy = await fetchStooqQuote('spy.us');
+  if (!spy || !Number.isFinite(spy.price) || spy.price <= 0) return null;
+  return {
+    price: Number((spy.price * 10).toFixed(2)),
+    change: spy.change != null ? Number((spy.change * 10).toFixed(2)) : null,
+    changePercent: spy.changePercent ?? null,
+    volume: spy.volume ?? null,
+    isProxy: true
+  };
+}
+
 async function fetchStocksFallback() {
   // Fetch Stooq quotes in parallel batches so stocks & indices populate on Render
   const allItems = [
@@ -566,14 +656,21 @@ async function fetchStocksFallback() {
     ...GLOBAL_STOCKS_META.map(m => ({ kind: 'stock', meta: m }))
   ];
 
-  const results = await Promise.all(
-    allItems.map(async ({ kind, meta }) => {
-      const q = await fetchStooqQuote(meta.stooq);
-      return { kind, symbol: meta.symbol, quote: q };
-    })
-  );
+  const [results, sp500Proxy] = await Promise.all([
+    Promise.all(
+      allItems.map(async ({ kind, meta }) => {
+        const q = await fetchStooqQuote(meta.stooq);
+        return { kind, symbol: meta.symbol, quote: q };
+      })
+    ),
+    fetchSp500ProxyQuote()
+  ]);
 
   const quoteBySymbol = Object.fromEntries(results.map(r => [r.symbol, r.quote]));
+  if (!quoteBySymbol['^GSPC']?.price && sp500Proxy) {
+    quoteBySymbol['^GSPC'] = sp500Proxy;
+  }
+
   const hasAnyPrice = Object.values(quoteBySymbol).some(q => q && q.price != null);
   if (!hasAnyPrice) return null;
 
@@ -584,13 +681,13 @@ async function fetchStocksFallback() {
       price: q.price ?? null,
       change: q.change ?? null,
       changePercent: q.changePercent ?? null,
-      marketState: q.price != null ? 'EOD / Delayed' : 'Feed Unavailable',
+      marketState: q.price != null ? (q.isProxy ? 'SPY x10 Proxy / Delayed' : 'EOD / Delayed') : 'Feed Unavailable',
       updatedAt: new Date().toISOString()
     };
   });
 
   const stocks = GLOBAL_STOCKS_META.map(meta => {
-    const q = quoteBySymbol[meta.symbol] || {};
+    const q = stkMap[meta.symbol] || {};
     return {
       ...meta,
       price: q.price ?? null,
@@ -740,6 +837,32 @@ app.get('/api/stocks/history/:symbol', async (req, res) => {
         }
       } catch (_) {}
     }
+
+    // Fallback historical series for ^GSPC via SPY (10x) daily history on Stooq
+    if (symbol === '^GSPC') {
+      try {
+        const resp = await fetch('https://stooq.com/q/d/l/?s=spy.us&i=d', {
+          headers: { 'User-Agent': 'Mozilla/5.0 WealthExchangeTerminal/1.0' }
+        });
+        if (resp.ok) {
+          const lines = (await resp.text()).trim().split('\n').slice(1);
+          const daysMap = { '24H': 5, '7D': 7, '30D': 30, '1Y': 365 };
+          const limit = daysMap[period] || 30;
+          const series = lines
+            .map(line => {
+              const parts = line.split(',');
+              const close = parseFloat(parts[4]);
+              return { date: parts[0], value: Number.isFinite(close) ? Number((close * 10).toFixed(2)) : NaN };
+            })
+            .filter(p => p.date && Number.isFinite(p.value) && p.value > 0)
+            .slice(-limit);
+          if (series.length > 0) {
+            return res.json({ symbol, period, source: 'SPY x10 Proxy Historical Series', series });
+          }
+        }
+      } catch (_) {}
+    }
+
     res.json({ symbol, period, series: [], message: 'Historical chart data temporarily unavailable.' });
   }
 });
