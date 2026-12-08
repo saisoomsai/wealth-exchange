@@ -1,0 +1,10 @@
+{
+  "default": [
+    "USD",
+    "MMK",
+    "bitcoin",
+    "ethereum",
+    "AAPL",
+    "NVDA"
+  ]
+}
