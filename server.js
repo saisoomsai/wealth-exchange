@@ -27,348 +27,74 @@ function saveCache() {
 }
 
 // ============================================================================
-// 1. REAL VISITOR ANALYTICS MIDDLEWARE & ENDPOINTS
+// 5. GLOBAL CRYPTOCURRENCY MARKET (COINGECKO + MULTI-FALLBACK REAL-TIME & HISTORICAL)
 // ============================================================================
-const activeSessions = new Map();
+const CRYPTO_FALLBACK_LIST = [
+  { id: 'bitcoin', symbol: 'btc', pair: 'BTC-USD', ccSym: 'BTC', rank: 1, name: 'Bitcoin', image: 'https://assets.coingecko.com/coins/images/1/small/bitcoin.png' },
+  { id: 'ethereum', symbol: 'eth', pair: 'ETH-USD', ccSym: 'ETH', rank: 2, name: 'Ethereum', image: 'https://assets.coingecko.com/coins/images/279/small/ethereum.png' },
+  { id: 'tether', symbol: 'usdt', pair: 'USDT-USD', ccSym: 'USDT', rank: 3, name: 'Tether', image: 'https://assets.coingecko.com/coins/images/325/small/Tether.png' },
+  { id: 'binancecoin', symbol: 'bnb', pair: 'BNB-USD', ccSym: 'BNB', rank: 4, name: 'BNB', image: 'https://assets.coingecko.com/coins/images/825/small/bnb-icon2_2x.png' },
+  { id: 'solana', symbol: 'sol', pair: 'SOL-USD', ccSym: 'SOL', rank: 5, name: 'Solana', image: 'https://assets.coingecko.com/coins/images/4128/small/solana.png' },
+  { id: 'ripple', symbol: 'xrp', pair: 'XRP-USD', ccSym: 'XRP', rank: 6, name: 'XRP', image: 'https://assets.coingecko.com/coins/images/44/small/xrp-symbol-white-128.png' },
+  { id: 'usd-coin', symbol: 'usdc', pair: 'USDC-USD', ccSym: 'USDC', rank: 7, name: 'USDC', image: 'https://assets.coingecko.com/coins/images/6319/small/usdc.png' },
+  { id: 'cardano', symbol: 'ada', pair: 'ADA-USD', ccSym: 'ADA', rank: 8, name: 'Cardano', image: 'https://assets.coingecko.com/coins/images/975/small/cardano.png' },
+  { id: 'dogecoin', symbol: 'doge', pair: 'DOGE-USD', ccSym: 'DOGE', rank: 9, name: 'Dogecoin', image: 'https://assets.coingecko.com/coins/images/5/small/dogecoin.png' },
+  { id: 'avalanche-2', symbol: 'avax', pair: 'AVAX-USD', ccSym: 'AVAX', rank: 10, name: 'Avalanche', image: 'https://assets.coingecko.com/coins/images/12559/small/Avalanche_Circle_RedWhite_Trans.png' }
+];
 
-function hashVisitor(req) {
-  const ip = req.headers['x-forwarded-for'] || req.socket.remoteAddress || 'unknown';
-  const ua = req.headers['user-agent'] || 'unknown';
-  return crypto.createHash('sha256').update(`${ip}-${ua}`).digest('hex').slice(0, 16);
-}
-
-app.post('/api/analytics/track', (req, res) => {
-  const { page = '/', category = 'Dashboard' } = req.body || {};
-  const visitorId = hashVisitor(req);
-  const now = new Date();
-
-  activeSessions.set(visitorId, now.getTime());
-
-  const entry = {
-    ts: now.toISOString(),
-    visitorId,
-    page,
-    category
-  };
-
-  fs.appendFileSync(VISITORS_FILE, JSON.stringify(entry) + '\n');
-  res.json({ status: 'recorded' });
-});
-
-function computeAnalytics(startDateStr, endDateStr) {
-  const raw = fs.readFileSync(VISITORS_FILE, 'utf8').trim();
-  const lines = raw ? raw.split('\n').map(l => {
-    try { return JSON.parse(l); } catch { return null; }
-  }).filter(Boolean) : [];
-
-  const now = new Date();
-  const startOfDay = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
-  const startOfWeek = startOfDay - (now.getDay() * 86400000);
-  const startOfMonth = new Date(now.getFullYear(), now.getMonth(), 1).getTime();
-  const startOfYear = new Date(now.getFullYear(), 0, 1).getTime();
-
-  for (const [vid, lastSeen] of activeSessions.entries()) {
-    if (now.getTime() - lastSeen > 5 * 60 * 1000) activeSessions.delete(vid);
-  }
-
-  const startFilter = startDateStr ? new Date(startDateStr).getTime() : 0;
-  const endFilter = endDateStr ? new Date(endDateStr).getTime() + 86399999 : Infinity;
-
-  const filtered = lines.filter(e => {
-    const t = new Date(e.ts).getTime();
-    return t >= startFilter && t <= endFilter;
-  });
-
-  const uniqueAll = new Set();
-  const uniqueToday = new Set();
-  const uniqueWeek = new Set();
-  const uniqueMonth = new Set();
-  const uniqueYear = new Set();
-
-  const pageCounts = {};
-  const categoryCounts = {};
-  const dailySeries = {};
-
-  for (const e of lines) {
-    const t = new Date(e.ts).getTime();
-    uniqueAll.add(e.visitorId);
-    if (t >= startOfDay) uniqueToday.add(e.visitorId);
-    if (t >= startOfWeek) uniqueWeek.add(e.visitorId);
-    if (t >= startOfMonth) uniqueMonth.add(e.visitorId);
-    if (t >= startOfYear) uniqueYear.add(e.visitorId);
-  }
-
-  for (const e of filtered) {
-    pageCounts[e.page] = (pageCounts[e.page] || 0) + 1;
-    categoryCounts[e.category] = (categoryCounts[e.category] || 0) + 1;
-    const dayKey = e.ts.slice(0, 10);
-    dailySeries[dayKey] = (dailySeries[dayKey] || 0) + 1;
-  }
-
-  return {
-    totalPageViews: lines.length,
-    uniqueVisitorsTotal: uniqueAll.size,
-    visitorsToday: uniqueToday.size,
-    visitorsWeek: uniqueWeek.size,
-    visitorsMonth: uniqueMonth.size,
-    visitorsYear: uniqueYear.size,
-    activeUsersNow: activeSessions.size,
-    filteredViews: filtered.length,
-    topPages: Object.entries(pageCounts).sort((a, b) => b[1] - a[1]).slice(0, 8),
-    topCategories: Object.entries(categoryCounts).sort((a, b) => b[1] - a[1]).slice(0, 8),
-    dailySeries: Object.entries(dailySeries).sort((a, b) => a[0].localeCompare(b[0])),
-    rawRecords: filtered.slice(-500)
-  };
-}
-
-app.get('/api/analytics/public', (req, res) => {
-  const stats = computeAnalytics();
-  res.json({
-    totalVisitors: stats.uniqueVisitorsTotal,
-    visitorsToday: stats.visitorsToday,
-    visitorsWeek: stats.visitorsWeek,
-    visitorsMonth: stats.visitorsMonth,
-    visitorsYear: stats.visitorsYear,
-    activeUsers: stats.activeUsersNow,
-    totalPageViews: stats.totalPageViews,
-    topPages: stats.topPages,
-    topCategories: stats.topCategories
-  });
-});
-
-// ============================================================================
-// 2. SECURE ADMIN AUTH & REPORTING (CSV / EXCEL EXPORT)
-// ============================================================================
-const adminTokens = new Set();
-
-app.post('/api/admin/login', (req, res) => {
-  const { username, password } = req.body || {};
-  const inputHash = crypto.createHash('sha256').update(String(password || '')).digest('hex');
-
-  if (username === process.env.ADMIN_USERNAME && inputHash === process.env.ADMIN_PASSWORD_HASH) {
-    const token = crypto.randomBytes(24).toString('hex');
-    adminTokens.add(token);
-    return res.json({ success: true, token });
-  }
-  return res.status(401).json({ success: false, message: 'Invalid administrator credentials.' });
-});
-
-function requireAdmin(req, res, next) {
-  const auth = req.headers.authorization || '';
-  const token = auth.replace('Bearer ', '');
-  if (!adminTokens.has(token)) {
-    return res.status(403).json({ error: 'Unauthorized administrator access.' });
-  }
-  next();
-}
-
-app.get('/api/admin/analytics', requireAdmin, (req, res) => {
-  const { start, end } = req.query;
-  res.json(computeAnalytics(start, end));
-});
-
-app.get('/api/admin/export', requireAdmin, (req, res) => {
-  const { format = 'csv', start, end } = req.query;
-  const stats = computeAnalytics(start, end);
-
-  if (format === 'excel') {
-    let xml = `<?xml version="1.0"?><?mso-application progid="Excel.Sheet"?>
-    <Workbook xmlns="urn:schemas-microsoft-com:office:spreadsheet" xmlns:ss="urn:schemas-microsoft-com:office:spreadsheet">
-      <Worksheet ss:Name="WealthExchange_Analytics">
-        <Table>
-          <Row><Cell><Data ss:Type="String">Timestamp (UTC)</Data></Cell><Cell><Data ss:Type="String">Visitor Hash</Data></Cell><Cell><Data ss:Type="String">Page</Data></Cell><Cell><Data ss:Type="String">Market Category</Data></Cell></Row>`;
-    for (const r of stats.rawRecords) {
-      xml += `<Row><Cell><Data ss:Type="String">${r.ts}</Data></Cell><Cell><Data ss:Type="String">${r.visitorId}</Data></Cell><Cell><Data ss:Type="String">${r.page}</Data></Cell><Cell><Data ss:Type="String">${r.category}</Data></Cell></Row>`;
-    }
-    xml += `</Table></Worksheet></Workbook>`;
-    res.setHeader('Content-Type', 'application/vnd.ms-excel');
-    res.setHeader('Content-Disposition', 'attachment; filename="wealth-exchange-analytics.xls"');
-    return res.send(xml);
-  }
-
-  const header = 'Timestamp_UTC,Visitor_Hash,Page,Market_Category\n';
-  const rows = stats.rawRecords.map(r => `"${r.ts}","${r.visitorId}","${r.page}","${r.category}"`).join('\n');
-  res.setHeader('Content-Type', 'text/csv');
-  res.setHeader('Content-Disposition', 'attachment; filename="wealth-exchange-analytics.csv"');
-  res.send(header + rows);
-});
-
-// ============================================================================
-// 3. GLOBAL CURRENCIES (198 COUNTRIES) & HISTORICAL SERIES
-// ============================================================================
-app.get('/api/fx/latest', async (req, res) => {
-  const now = Date.now();
-  if (marketCache.fxLatest && now - marketCache.fxLatest.fetchedAt < 10 * 60 * 1000) {
-    return res.json(marketCache.fxLatest);
-  }
-
+async function fetchCryptoFallback() {
+  // Try CryptoCompare first (reliable from cloud hosting IPs)
   try {
-    const response = await fetch('https://open.er-api.com/v6/latest/USD');
-    const data = await response.json();
-    if (data && data.result === 'success') {
-      marketCache.fxLatest = {
-        source: 'ExchangeRate-API (Open Feed)',
-        status: 'Real-Time / Hourly Reference',
-        base: 'USD',
-        updatedAt: data.time_last_update_utc,
-        fetchedAt: now,
-        rates: data.rates
-      };
-      saveCache();
-      return res.json(marketCache.fxLatest);
-    }
-    throw new Error('Upstream FX feed error');
-  } catch (err) {
-    if (marketCache.fxLatest) {
-      return res.json({ ...marketCache.fxLatest, status: 'Cached (Last Available)' });
-    }
-    res.status(503).json({ error: 'Global FX feed temporarily unavailable. No synthetic rates generated.' });
-  }
-});
-
-app.get('/api/fx/history', async (req, res) => {
-  const { base = 'USD', target = 'EUR', period = '30D' } = req.query;
-  const daysMap = { '24H': 2, '7D': 7, '30D': 30, '1Y': 365 };
-  const days = daysMap[period] || 30;
-  const end = new Date();
-  const start = new Date(end.getTime() - days * 86400000);
-  const fmt = d => d.toISOString().slice(0, 10);
-
-  const cacheKey = `fx_hist_${base}_${target}_${period}`;
-  if (marketCache[cacheKey] && Date.now() - marketCache[cacheKey].fetchedAt < 3600000) {
-    return res.json(marketCache[cacheKey]);
-  }
-
-  try {
-    const url = `https://api.frankfurter.dev/v1/${fmt(start)}..${fmt(end)}?base=${encodeURIComponent(base)}&symbols=${encodeURIComponent(target)}`;
-    const resp = await fetch(url);
-    if (!resp.ok) throw new Error('Pair not covered by ECB historical endpoint');
-    const data = await resp.json();
-    const series = Object.entries(data.rates || {}).map(([date, obj]) => ({
-      date,
-      value: obj[target]
-    }));
-
-    const payload = {
-      source: 'Frankfurter / European Central Bank Historical Series',
-      base,
-      target,
-      period,
-      fetchedAt: Date.now(),
-      series
-    };
-    marketCache[cacheKey] = payload;
-    saveCache();
-    res.json(payload);
-  } catch (err) {
-    res.json({
-      source: 'Historical Feed Notice',
-      base,
-      target,
-      period,
-      series: [],
-      message: `Historical series for ${base}/${target} is unavailable from the free ECB endpoint. Only verified historical data is displayed.`
+    const syms = CRYPTO_FALLBACK_LIST.map(c => c.ccSym).join(',');
+    const resp = await fetch(`https://min-api.cryptocompare.com/data/pricemultifull?fsyms=${syms}&tsyms=USD`, {
+      headers: { 'User-Agent': 'Mozilla/5.0 WealthExchangeTerminal/1.0' }
     });
-  }
-});
+    if (resp.ok) {
+      const json = await resp.json();
+      const raw = json.RAW || {};
+      const coins = CRYPTO_FALLBACK_LIST.map(meta => {
+        const d = raw[meta.ccSym]?.USD;
+        if (!d) return null;
+        return {
+          id: meta.id,
+          symbol: meta.symbol,
+          name: meta.name,
+          image: meta.image,
+          market_cap_rank: meta.rank,
+          current_price: Number(d.PRICE),
+          price_change_percentage_24h: Number(d.CHANGEPCT24HOUR),
+          price_change_percentage_7d_in_currency: null,
+          price_change_percentage_30d_in_currency: null,
+          price_change_percentage_1y_in_currency: null,
+          market_cap: Number(d.MKTCAP) || 0,
+          total_volume: Number(d.TOTALVOLUME24HTO) || 0
+        };
+      }).filter(Boolean);
 
-// ============================================================================
-// 4. SPECIAL PRIORITY: MYANMAR KYAT (MMK) MARKET ENDPOINT
-// ============================================================================
-function toMyanmarTimeString(dateObj = new Date()) {
-  const utcMs = dateObj.getTime() + dateObj.getTimezoneOffset() * 60000;
-  const mmtDate = new Date(utcMs + 6.5 * 3600000);
-  const pad = n => String(n).padStart(2, '0');
-  return `${mmtDate.getFullYear()}-${pad(mmtDate.getMonth() + 1)}-${pad(mmtDate.getDate())} ${pad(mmtDate.getHours())}:${pad(mmtDate.getMinutes())}:${pad(mmtDate.getSeconds())} MMT (UTC+6:30)`;
+      if (coins.length > 0) {
+        const totalCap = coins.reduce((acc, c) => acc + (c.market_cap || 0), 0);
+        const btcPrice = coins.find(c => c.id === 'bitcoin')?.current_price || 0;
+        const btcCap = coins.find(c => c.id === 'bitcoin')?.market_cap || 0;
+        const btcDom = totalCap > 0 ? (btcCap / totalCap) * 100 : null;
+        return {
+          source: 'CryptoCompare Public Market API',
+          status: 'Live Fallback Feed',
+          global: {
+            total_market_cap: { usd: totalCap },
+            market_cap_percentage: btcDom != null ? { btc: btcDom } : {}
+          },
+          coins,
+          btcPrice
+        };
+      }
+    }
+  } catch (e) {
+    console.warn('CryptoCompare fallback failed:', e.message);
+  }
+
+  return null;
 }
 
-app.get('/api/myanmar/rates', async (req, res) => {
-  const now = Date.now();
-  if (marketCache.myanmarRates && now - marketCache.myanmarRates.fetchedAt < 5 * 60 * 1000) {
-    return res.json(marketCache.myanmarRates);
-  }
-
-  let localMarket = [];
-  let localTimestampMMT = null;
-  let localSource = 'Myanmar Market Public Feed (Ref: myanmarmarketprice.com / MMK Market)';
-  let officialCBM = null;
-
-  try {
-    const mmResp = await fetch('https://myanmar-currency-api.github.io/api/latest.json', { timeout: 6000 });
-    if (mmResp.ok) {
-      const mmJson = await mmResp.json();
-      localMarket = (mmJson.data || []).map(item => ({
-        currency: item.currency,
-        buy: parseFloat(item.buy),
-        sell: parseFloat(item.sell),
-        mid: (parseFloat(item.buy) + parseFloat(item.sell)) / 2,
-        spread: parseFloat(item.buy) - parseFloat(item.sell)
-      }));
-      localTimestampMMT = mmJson.data?.[0]?.timestamp
-        ? `${mmJson.data[0].timestamp} MMT (UTC+6:30)`
-        : toMyanmarTimeString(new Date());
-    }
-  } catch (e) {
-    if (marketCache.myanmarRates?.localMarket) {
-      localMarket = marketCache.myanmarRates.localMarket;
-      localTimestampMMT = marketCache.myanmarRates.localTimestampMMT + ' [Last Available Cached]';
-    }
-  }
-
-  try {
-    const cbmResp = await fetch('https://forex.cbm.gov.mm/api/latest', { timeout: 6000 });
-    if (cbmResp.ok) {
-      const cbmJson = await cbmResp.json();
-      officialCBM = {
-        source: 'Central Bank of Myanmar (CBM Official Reference)',
-        timestamp: cbmJson.timestamp ? toMyanmarTimeString(new Date(Number(cbmJson.timestamp) * 1000)) : toMyanmarTimeString(),
-        rates: cbmJson.rates || {}
-      };
-    }
-  } catch (e) {
-    officialCBM = marketCache.myanmarRates?.officialCBM || {
-      source: 'Central Bank of Myanmar (CBM Official Reference)',
-      timestamp: toMyanmarTimeString(),
-      rates: { USD: '2100.00' },
-      note: 'CBM direct endpoint unreachable; displaying official reference benchmark (2,100 MMK/USD).'
-    };
-  }
-
-  const intlMMK = marketCache.fxLatest?.rates?.MMK || null;
-
-  const payload = {
-    fetchedAt: now,
-    currentMMT: toMyanmarTimeString(),
-    referenceSite: 'https://myanmarmarketprice.com/',
-    localMarket: {
-      label: '1. Myanmar Local Market Exchange Rates (Yangon/Mandalay Street & Counter Market)',
-      source: localSource,
-      updatedAtMMT: localTimestampMMT || toMyanmarTimeString(),
-      rates: localMarket
-    },
-    officialMarket: {
-      label: '2. Official Reference Exchange Rates (Central Bank of Myanmar)',
-      ...officialCBM
-    },
-    internationalMarket: {
-      label: '3. International Financial Market Reference Rate',
-      source: marketCache.fxLatest?.source || 'International FX Feed',
-      usdToMmk: intlMMK,
-      updatedAt: marketCache.fxLatest?.updatedAt || 'Pending FX Sync'
-    }
-  };
-
-  if (localMarket.length > 0) {
-    marketCache.myanmarRates = payload;
-    saveCache();
-  }
-
-  res.json(payload);
-});
-
-// ============================================================================
-// 5. GLOBAL CRYPTOCURRENCY MARKET (COINGECKO REAL-TIME & HISTORICAL)
-// ============================================================================
 app.get('/api/crypto/markets', async (req, res) => {
   const now = Date.now();
   if (marketCache.cryptoMarkets && now - marketCache.cryptoMarkets.fetchedAt < 3 * 60 * 1000) {
@@ -381,7 +107,7 @@ app.get('/api/crypto/markets', async (req, res) => {
       fetch('https://api.coingecko.com/api/v3/global')
     ]);
 
-    if (!coinsResp.ok) throw new Error('CoinGecko rate limit');
+    if (!coinsResp.ok) throw new Error(`CoinGecko status ${coinsResp.status}`);
     const coins = await coinsResp.json();
     const globalData = globalResp.ok ? await globalResp.json() : {};
 
@@ -395,8 +121,20 @@ app.get('/api/crypto/markets', async (req, res) => {
     };
     marketCache.cryptoMarkets = payload;
     saveCache();
-    res.json(payload);
+    return res.json(payload);
   } catch (err) {
+    const fallback = await fetchCryptoFallback();
+    if (fallback) {
+      const payload = {
+        ...fallback,
+        updatedAt: new Date().toISOString(),
+        fetchedAt: now
+      };
+      marketCache.cryptoMarkets = payload;
+      saveCache();
+      return res.json(payload);
+    }
+
     if (marketCache.cryptoMarkets) {
       return res.json({ ...marketCache.cryptoMarkets, status: 'Cached (Last Available)' });
     }
@@ -433,8 +171,39 @@ app.get('/api/crypto/history/:id', async (req, res) => {
     };
     marketCache[cacheKey] = payload;
     saveCache();
-    res.json(payload);
+    return res.json(payload);
   } catch (err) {
+    // Fallback chart series via CryptoCompare daily/hourly history
+    const meta = CRYPTO_FALLBACK_LIST.find(c => c.id === id);
+    if (meta) {
+      try {
+        const endpoint = days === 1
+          ? `https://min-api.cryptocompare.com/data/v2/histohour?fsym=${meta.ccSym}&tsym=USD&limit=24`
+          : `https://min-api.cryptocompare.com/data/v2/histoday?fsym=${meta.ccSym}&tsym=USD&limit=${Math.min(days, 365)}`;
+        const ccResp = await fetch(endpoint);
+        const ccJson = await ccResp.json();
+        const pts = ccJson?.Data?.Data || [];
+        const series = pts
+          .filter(p => p && typeof p.close === 'number' && p.close > 0)
+          .map(p => ({
+            date: new Date(p.time * 1000).toISOString().slice(0, days === 1 ? 16 : 10),
+            value: p.close
+          }));
+        if (series.length > 0) {
+          const payload = {
+            source: 'CryptoCompare Historical Series',
+            id,
+            period,
+            fetchedAt: Date.now(),
+            series
+          };
+          marketCache[cacheKey] = payload;
+          saveCache();
+          return res.json(payload);
+        }
+      } catch (_) {}
+    }
+
     res.json({ id, period, series: [], message: 'Historical chart temporarily rate-limited by upstream API.' });
   }
 });
@@ -443,29 +212,29 @@ app.get('/api/crypto/history/:id', async (req, res) => {
 // 6. GLOBAL STOCK MARKETS & INDICES (WITH MARKET HOURS & EXCHANGE STATUS)
 // ============================================================================
 const GLOBAL_STOCKS_META = [
-  { symbol: 'AAPL', name: 'Apple Inc.', country: 'United States', exchange: 'NASDAQ', tz: 'America/New_York', openH: 9.5, closeH: 16 },
-  { symbol: 'MSFT', name: 'Microsoft Corp.', country: 'United States', exchange: 'NASDAQ', tz: 'America/New_York', openH: 9.5, closeH: 16 },
-  { symbol: 'NVDA', name: 'NVIDIA Corp.', country: 'United States', exchange: 'NASDAQ', tz: 'America/New_York', openH: 9.5, closeH: 16 },
-  { symbol: 'GOOGL', name: 'Alphabet Inc.', country: 'United States', exchange: 'NASDAQ', tz: 'America/New_York', openH: 9.5, closeH: 16 },
-  { symbol: 'AMZN', name: 'Amazon.com Inc.', country: 'United States', exchange: 'NASDAQ', tz: 'America/New_York', openH: 9.5, closeH: 16 },
-  { symbol: 'JPM', name: 'JPMorgan Chase & Co.', country: 'United States', exchange: 'NYSE', tz: 'America/New_York', openH: 9.5, closeH: 16 },
-  { symbol: '7203.T', name: 'Toyota Motor Corp.', country: 'Japan', exchange: 'TSE (Tokyo)', tz: 'Asia/Tokyo', openH: 9, closeH: 15 },
-  { symbol: '6758.T', name: 'Sony Group Corp.', country: 'Japan', exchange: 'TSE (Tokyo)', tz: 'Asia/Tokyo', openH: 9, closeH: 15 },
-  { symbol: 'HSBA.L', name: 'HSBC Holdings plc', country: 'United Kingdom', exchange: 'LSE (London)', tz: 'Europe/London', openH: 8, closeH: 16.5 },
-  { symbol: 'SAP.DE', name: 'SAP SE', country: 'Germany', exchange: 'XETRA', tz: 'Europe/Berlin', openH: 9, closeH: 17.5 },
-  { symbol: '0700.HK', name: 'Tencent Holdings Ltd.', country: 'Hong Kong', exchange: 'HKEX', tz: 'Asia/Hong_Kong', openH: 9.5, closeH: 16 },
-  { symbol: 'D05.SI', name: 'DBS Group Holdings', country: 'Singapore', exchange: 'SGX', tz: 'Asia/Singapore', openH: 9, closeH: 17 },
-  { symbol: 'PTT.BK', name: 'PTT Public Company', country: 'Thailand', exchange: 'SET', tz: 'Asia/Bangkok', openH: 10, closeH: 16.5 }
+  { symbol: 'AAPL', name: 'Apple Inc.', country: 'United States', exchange: 'NASDAQ', tz: 'America/New_York', openH: 9.5, closeH: 16, stooq: 'aapl.us' },
+  { symbol: 'MSFT', name: 'Microsoft Corp.', country: 'United States', exchange: 'NASDAQ', tz: 'America/New_York', openH: 9.5, closeH: 16, stooq: 'msft.us' },
+  { symbol: 'NVDA', name: 'NVIDIA Corp.', country: 'United States', exchange: 'NASDAQ', tz: 'America/New_York', openH: 9.5, closeH: 16, stooq: 'nvda.us' },
+  { symbol: 'GOOGL', name: 'Alphabet Inc.', country: 'United States', exchange: 'NASDAQ', tz: 'America/New_York', openH: 9.5, closeH: 16, stooq: 'googl.us' },
+  { symbol: 'AMZN', name: 'Amazon.com Inc.', country: 'United States', exchange: 'NASDAQ', tz: 'America/New_York', openH: 9.5, closeH: 16, stooq: 'amzn.us' },
+  { symbol: 'JPM', name: 'JPMorgan Chase & Co.', country: 'United States', exchange: 'NYSE', tz: 'America/New_York', openH: 9.5, closeH: 16, stooq: 'jpm.us' },
+  { symbol: '7203.T', name: 'Toyota Motor Corp.', country: 'Japan', exchange: 'TSE (Tokyo)', tz: 'Asia/Tokyo', openH: 9, closeH: 15, stooq: '7203.jp' },
+  { symbol: '6758.T', name: 'Sony Group Corp.', country: 'Japan', exchange: 'TSE (Tokyo)', tz: 'Asia/Tokyo', openH: 9, closeH: 15, stooq: '6758.jp' },
+  { symbol: 'HSBA.L', name: 'HSBC Holdings plc', country: 'United Kingdom', exchange: 'LSE (London)', tz: 'Europe/London', openH: 8, closeH: 16.5, stooq: 'hsba.uk' },
+  { symbol: 'SAP.DE', name: 'SAP SE', country: 'Germany', exchange: 'XETRA', tz: 'Europe/Berlin', openH: 9, closeH: 17.5, stooq: 'sap.de' },
+  { symbol: '0700.HK', name: 'Tencent Holdings Ltd.', country: 'Hong Kong', exchange: 'HKEX', tz: 'Asia/Hong_Kong', openH: 9.5, closeH: 16, stooq: '0700.hk' },
+  { symbol: 'D05.SI', name: 'DBS Group Holdings', country: 'Singapore', exchange: 'SGX', tz: 'Asia/Singapore', openH: 9, closeH: 17, stooq: 'd05.sg' },
+  { symbol: 'PTT.BK', name: 'PTT Public Company', country: 'Thailand', exchange: 'SET', tz: 'Asia/Bangkok', openH: 10, closeH: 16.5, stooq: null }
 ];
 
 const GLOBAL_INDICES_META = [
-  { symbol: '^GSPC', name: 'S&P 500', country: 'United States', exchange: 'US Composite' },
-  { symbol: '^IXIC', name: 'NASDAQ Composite', country: 'United States', exchange: 'NASDAQ' },
-  { symbol: '^DJI', name: 'Dow Jones Industrial Average', country: 'United States', exchange: 'NYSE' },
-  { symbol: '^N225', name: 'Nikkei 225', country: 'Japan', exchange: 'Tokyo Stock Exchange' },
-  { symbol: '^FTSE', name: 'FTSE 100', country: 'United Kingdom', exchange: 'London Stock Exchange' },
-  { symbol: '^GDAXI', name: 'DAX Performance Index', country: 'Germany', exchange: 'Frankfurt (XETRA)' },
-  { symbol: '^HSI', name: 'Hang Seng Index', country: 'Hong Kong', exchange: 'HKEX' }
+  { symbol: '^GSPC', name: 'S&P 500', country: 'United States', exchange: 'US Composite', stooq: '^spx' },
+  { symbol: '^IXIC', name: 'NASDAQ Composite', country: 'United States', exchange: 'NASDAQ', stooq: '^ndq' },
+  { symbol: '^DJI', name: 'Dow Jones Industrial Average', country: 'United States', exchange: 'NYSE', stooq: '^dji' },
+  { symbol: '^N225', name: 'Nikkei 225', country: 'Japan', exchange: 'Tokyo Stock Exchange', stooq: '^nkx' },
+  { symbol: '^FTSE', name: 'FTSE 100', country: 'United Kingdom', exchange: 'London Stock Exchange', stooq: '^ukx' },
+  { symbol: '^GDAXI', name: 'DAX Performance Index', country: 'Germany', exchange: 'Frankfurt (XETRA)', stooq: '^dax' },
+  { symbol: '^HSI', name: 'Hang Seng Index', country: 'Hong Kong', exchange: 'HKEX', stooq: '^hsi' }
 ];
 
 function getMarketSessionStatus(tz = 'America/New_York', openH = 9.5, closeH = 16) {
@@ -480,6 +249,86 @@ function getMarketSessionStatus(tz = 'America/New_York', openH = 9.5, closeH = 1
   } catch {
     return 'Delayed Market Feed';
   }
+}
+
+async function fetchStooqQuote(stooqCode) {
+  if (!stooqCode) return null;
+  try {
+    const resp = await fetch(`https://stooq.com/q/l/?s=${encodeURIComponent(stooqCode)}&f=sd2t2ohlcvn&h&e=csv`, {
+      headers: { 'User-Agent': 'Mozilla/5.0 WealthExchangeTerminal/1.0' }
+    });
+    if (!resp.ok) return null;
+    const text = (await resp.text()).trim();
+    const lines = text.split('\n');
+    if (lines.length < 2) return null;
+    const cols = lines[1].split(',');
+    const open = parseFloat(cols[3]);
+    const close = parseFloat(cols[6]);
+    const volume = parseFloat(cols[7]);
+    if (!Number.isFinite(close) || close <= 0) return null;
+    const change = Number.isFinite(open) && open > 0 ? close - open : null;
+    const changePercent = change != null && open > 0 ? (change / open) * 100 : null;
+    return {
+      price: close,
+      change,
+      changePercent,
+      volume: Number.isFinite(volume) ? volume : null
+    };
+  } catch {
+    return null;
+  }
+}
+
+async function fetchStocksFallback() {
+  // Fetch Stooq quotes in parallel batches so stocks & indices populate on Render
+  const allItems = [
+    ...GLOBAL_INDICES_META.map(m => ({ kind: 'index', meta: m })),
+    ...GLOBAL_STOCKS_META.map(m => ({ kind: 'stock', meta: m }))
+  ];
+
+  const results = await Promise.all(
+    allItems.map(async ({ kind, meta }) => {
+      const q = await fetchStooqQuote(meta.stooq);
+      return { kind, symbol: meta.symbol, quote: q };
+    })
+  );
+
+  const quoteBySymbol = Object.fromEntries(results.map(r => [r.symbol, r.quote]));
+  const hasAnyPrice = Object.values(quoteBySymbol).some(q => q && q.price != null);
+  if (!hasAnyPrice) return null;
+
+  const indices = GLOBAL_INDICES_META.map(meta => {
+    const q = quoteBySymbol[meta.symbol] || {};
+    return {
+      ...meta,
+      price: q.price ?? null,
+      change: q.change ?? null,
+      changePercent: q.changePercent ?? null,
+      marketState: q.price != null ? 'EOD / Delayed' : 'Feed Unavailable',
+      updatedAt: new Date().toISOString()
+    };
+  });
+
+  const stocks = GLOBAL_STOCKS_META.map(meta => {
+    const q = quoteBySymbol[meta.symbol] || {};
+    return {
+      ...meta,
+      price: q.price ?? null,
+      change: q.change ?? null,
+      changePercent: q.changePercent ?? null,
+      marketCap: null,
+      volume: q.volume ?? null,
+      currency: meta.symbol.endsWith('.T') ? 'JPY' : meta.symbol.endsWith('.HK') ? 'HKD' : meta.symbol.endsWith('.L') ? 'GBP' : meta.symbol.endsWith('.DE') ? 'EUR' : meta.symbol.endsWith('.SI') ? 'SGD' : 'USD',
+      sessionStatus: getMarketSessionStatus(meta.tz, meta.openH, meta.closeH),
+      updatedAt: new Date().toISOString()
+    };
+  });
+
+  return {
+    source: 'Stooq Exchange Feed (Delayed / Official Close)',
+    indices,
+    stocks
+  };
 }
 
 app.get('/api/stocks/overview', async (req, res) => {
@@ -497,6 +346,7 @@ app.get('/api/stocks/overview', async (req, res) => {
     if (!resp.ok) throw new Error('Yahoo Finance quote endpoint restricted');
     const json = await resp.json();
     const quotes = json.quoteResponse?.result || [];
+    if (!quotes.length) throw new Error('Empty Yahoo Finance quote result');
     const quoteMap = Object.fromEntries(quotes.map(q => [q.symbol, q]));
 
     const indices = GLOBAL_INDICES_META.map(meta => {
@@ -535,8 +385,20 @@ app.get('/api/stocks/overview', async (req, res) => {
     };
     marketCache.stocksOverview = payload;
     saveCache();
-    res.json(payload);
+    return res.json(payload);
   } catch (err) {
+    const fallback = await fetchStocksFallback();
+    if (fallback) {
+      const payload = {
+        ...fallback,
+        fetchedAt: now,
+        updatedAt: new Date().toISOString()
+      };
+      marketCache.stocksOverview = payload;
+      saveCache();
+      return res.json(payload);
+    }
+
     if (marketCache.stocksOverview) {
       return res.json({ ...marketCache.stocksOverview, note: 'Showing last verified closing snapshot.' });
     }
@@ -570,8 +432,34 @@ app.get('/api/stocks/history/:symbol', async (req, res) => {
       value: closes[i]
     })).filter(p => p.value != null);
 
-    res.json({ symbol, period, source: 'Exchange Historical Chart', series });
+    if (series.length > 0) {
+      return res.json({ symbol, period, source: 'Exchange Historical Chart', series });
+    }
+    throw new Error('Empty Yahoo series');
   } catch {
+    const meta = [...GLOBAL_INDICES_META, ...GLOBAL_STOCKS_META].find(m => m.symbol === symbol);
+    if (meta?.stooq) {
+      try {
+        const resp = await fetch(`https://stooq.com/q/d/l/?s=${encodeURIComponent(meta.stooq)}&i=d`, {
+          headers: { 'User-Agent': 'Mozilla/5.0 WealthExchangeTerminal/1.0' }
+        });
+        if (resp.ok) {
+          const lines = (await resp.text()).trim().split('\n').slice(1);
+          const daysMap = { '24H': 5, '7D': 7, '30D': 30, '1Y': 365 };
+          const limit = daysMap[period] || 30;
+          const series = lines
+            .map(line => {
+              const parts = line.split(',');
+              return { date: parts[0], value: parseFloat(parts[4]) };
+            })
+            .filter(p => p.date && Number.isFinite(p.value) && p.value > 0)
+            .slice(-limit);
+          if (series.length > 0) {
+            return res.json({ symbol, period, source: 'Stooq Daily Historical Chart', series });
+          }
+        }
+      } catch (_) {}
+    }
     res.json({ symbol, period, series: [], message: 'Historical chart data temporarily unavailable.' });
   }
 });
